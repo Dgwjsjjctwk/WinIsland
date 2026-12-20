@@ -82,11 +82,24 @@ def draw_icon(p: QPainter, name: str, color: QColor) -> None:
             path.moveTo(8.5, y)
             path.lineTo(x2, y)
     elif name == "reset":
-        path.arcMoveTo(QRectF(5.5, 5.5, 13, 13), 100)
-        path.arcTo(QRectF(5.5, 5.5, 13, 13), 100, 280)
-        path.moveTo(7.2, 3.8)
-        path.lineTo(7.8, 7.3)
-        path.lineTo(11.2, 6.4)
+        # Дуга почти в полный круг со стрелкой на конце (классический «повтор»)
+        rect = QRectF(5.5, 5.5, 13, 13)
+        start = 45
+        path.arcMoveTo(rect, start)
+        path.arcTo(rect, start, 285)
+        a = math.radians(start)
+        px, py = 12 + 6.5 * math.cos(a), 12 - 6.5 * math.sin(a)
+        dx, dy = math.sin(a), math.cos(a)  # направление «по часовой» в точке старта
+        nx, ny = -dy, dx
+        head = QPainterPath()
+        head.moveTo(px + dx * 3.6, py + dy * 3.6)
+        head.lineTo(px - dx * 0.8 + nx * 3.2, py - dy * 0.8 + ny * 3.2)
+        head.lineTo(px - dx * 0.8 - nx * 3.2, py - dy * 0.8 - ny * 3.2)
+        head.closeSubpath()
+        p.drawPath(path)
+        p.setBrush(color)
+        p.drawPath(head)
+        return
     p.drawPath(path)
 
 
@@ -356,11 +369,17 @@ class ProgressBar(QWidget):
 class RingTimer(QWidget):
     """Кольцо с прогрессом и временем в центре."""
 
+    clicked = pyqtSignal()
+
     def __init__(self, size: int = 132) -> None:
         super().__init__()
         self.setFixedSize(size, size)
         self.text = "00:00"
         self.fraction = 1.0
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
 
     def set_state(self, text: str, fraction: float) -> None:
         self.text = text

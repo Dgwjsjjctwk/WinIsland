@@ -11,7 +11,9 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QStackedLayout,
     QStackedWidget,
     QStyle,
@@ -232,8 +234,9 @@ class Island(QWidget):
             self.stack.setCurrentIndex(PAGE_COMPACT)
 
     def _collapse_if_idle(self) -> None:
-        # Пока пользователь печатает заметку, остров не сворачиваем
-        if self.notes.edit.hasFocus() and self.pages.currentWidget() is self.notes:
+        # Пока пользователь что-то вводит (заметку или время таймера), остров не сворачиваем
+        focus = QApplication.focusWidget()
+        if isinstance(focus, (QPlainTextEdit, QLineEdit)) and self.isAncestorOf(focus):
             return
         self.collapse()
 

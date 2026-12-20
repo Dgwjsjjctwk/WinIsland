@@ -67,6 +67,12 @@ class Theme:
         QPushButton#chip:hover {{ color: {self.text}; }}
         QPushButton#chip:checked {{ background: {self.accent}; color: white; }}
 
+        QLineEdit {{
+            background: {self.surface}; color: {self.text}; border: 1px solid {self.accent};
+            border-radius: 10px; padding: 2px 6px; font-size: 20px;
+            selection-background-color: {self.accent};
+        }}
+        QLineEdit[invalid="true"] {{ border: 1px solid #ff5a5f; }}
         QPlainTextEdit {{
             background: {self.surface}; color: {self.text}; border: none;
             border-radius: 14px; padding: 8px 10px; font-size: 13px;

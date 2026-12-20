@@ -5,10 +5,9 @@ from pathlib import Path
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
-    QButtonGroup,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -29,6 +28,41 @@ def fmt_time(seconds: float) -> str:
     minutes, sec = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours}:{minutes:02d}:{sec:02d}" if hours else f"{minutes}:{sec:02d}"
+
+
+MAX_TIMER_SECONDS = 24 * 3600
+PRESETS = ((10 * 60, "10 мин"), (30 * 60, "30 мин"), (60 * 60, "1 час"))
+
+
+def parse_duration(text: str) -> int | None:
+    """«15» = 15 минут, «12:30» = 12 мин 30 сек, «1:30:00» = 1 ч 30 мин. None, если не разобрать."""
+    parts = text.strip().split(":")
+    if not text.strip() or len(parts) > 3 or not all(part.isdigit() for part in parts):
+        return None
+    nums = [int(part) for part in parts]
+    if len(nums) == 1:
+        seconds = nums[0] * 60
+    elif len(nums) == 2:
+        seconds = nums[0] * 60 + nums[1]
+    else:
+        seconds = nums[0] * 3600 + nums[1] * 60 + nums[2]
+    return seconds if 0 < seconds <= MAX_TIMER_SECONDS else None
+
+
+class TimeEdit(QLineEdit):
+    """Поле ввода времени поверх кольца: Enter применяет, Esc и потеря фокуса отменяют."""
+
+    cancelled = pyqtSignal()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self.cancelled.emit()
 
 
 class PlayerPage(QWidget):
@@ -116,7 +150,7 @@ class TimerPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.mode = "timer"  # "timer" | "stopwatch"
-        self.preset = 25 * 60
+        self.preset = PRESETS[0][0]
         self.seconds = self.preset
         self.running = False
 
@@ -125,22 +159,34 @@ class TimerPage(QWidget):
         self.tick.timeout.connect(self._on_tick)
 
         self.ring = RingTimer(132)
+        self.ring.clicked.connect(self._start_edit)
+
+        # Поле для ввода своего времени (скрыто, появляется по клику на кольцо)
+        self.edit = TimeEdit(self.ring)
+        self.edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.edit.setPlaceholderText("мин или мм:сс")
+        self.edit.setGeometry(14, 49, 104, 34)
+        self.edit.hide()
+        self.edit.returnPressed.connect(self._apply_edit)
+        self.edit.cancelled.connect(self._cancel_edit)
+        self.edit.textChanged.connect(lambda: self._set_invalid(False))
 
         # Пресеты
         self.chips: list[QPushButton] = []
-        group = QButtonGroup(self)
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        for i, minutes in enumerate((5, 15, 25, 50)):
-            chip = QPushButton(f"{minutes} мин")
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(8)
+        for seconds, label in PRESETS:
+            chip = QPushButton(label)
             chip.setObjectName("chip")
             chip.setCheckable(True)
-            chip.setChecked(minutes == 25)
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.clicked.connect(lambda _=False, m=minutes: self._set_preset(m))
-            group.addButton(chip)
-            grid.addWidget(chip, i // 2, i % 2)
+            chip.clicked.connect(lambda _=False, sec=seconds: self._set_preset(sec))
+            chips_row.addWidget(chip)
             self.chips.append(chip)
+        self._sync_chips()
+
+        self.hint = QLabel("нажми на время, чтобы задать своё")
+        self.hint.setObjectName("timeSmall")
 
         self.btn_mode = QPushButton("Секундомер")
         self.btn_mode.setObjectName("ghost")
@@ -160,7 +206,8 @@ class TimerPage(QWidget):
 
         column = QVBoxLayout()
         column.setSpacing(10)
-        column.addLayout(grid)
+        column.addLayout(chips_row)
+        column.addWidget(self.hint)
         column.addStretch()
         column.addLayout(actions)
         column.addWidget(self.btn_mode)
@@ -187,6 +234,9 @@ class TimerPage(QWidget):
         self.btn_mode.setText("Таймер" if self.mode == "stopwatch" else "Секундомер")
         for chip in self.chips:
             chip.setEnabled(self.mode == "timer")
+        self.ring.setCursor(
+            Qt.CursorShape.PointingHandCursor if self.mode == "timer" else Qt.CursorShape.ArrowCursor
+        )
 
     def _on_tick(self) -> None:
         if self.mode == "stopwatch":
@@ -216,9 +266,43 @@ class TimerPage(QWidget):
         self.seconds = 0 if self.mode == "stopwatch" else self.preset
         self._render()
 
-    def _set_preset(self, minutes: int) -> None:
-        self.preset = minutes * 60
+    def _sync_chips(self) -> None:
+        for chip, (seconds, _) in zip(self.chips, PRESETS):
+            chip.setChecked(seconds == self.preset)
+
+    def _set_preset(self, seconds: int) -> None:
+        self.preset = seconds
+        self._sync_chips()
         self._reset()
+
+    # --- ввод своего времени ---
+    def _start_edit(self) -> None:
+        if self.mode != "timer":
+            return
+        self.running = False
+        self.tick.stop()
+        self._render()
+        self.edit.setText(self.ring.text)
+        self.edit.show()
+        self.edit.setFocus()
+        self.edit.selectAll()
+
+    def _apply_edit(self) -> None:
+        seconds = parse_duration(self.edit.text())
+        if seconds is None:
+            self._set_invalid(True)
+            return
+        self.edit.hide()
+        self._set_preset(seconds)
+
+    def _cancel_edit(self) -> None:
+        self.edit.hide()
+
+    def _set_invalid(self, invalid: bool) -> None:
+        if self.edit.property("invalid") != invalid:
+            self.edit.setProperty("invalid", invalid)
+            self.edit.style().unpolish(self.edit)
+            self.edit.style().polish(self.edit)
 
     def _toggle_mode(self) -> None:
         self.mode = "stopwatch" if self.mode == "timer" else "timer"
