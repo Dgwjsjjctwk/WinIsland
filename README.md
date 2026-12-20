@@ -33,7 +33,7 @@ python -m winisland --no-autohide  # без автоскрытия
 
 ```powershell
 pip install pyinstaller
-pyinstaller --noconsole --onefile --name WinIsland -p . winisland\__main__.py
+python -m PyInstaller --noconsole --onefile --name WinIsland -p . --collect-all winrt run.py
 ```
 
 ## Планы
