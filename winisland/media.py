@@ -78,12 +78,22 @@ class MediaWorker(QThread):
         if key != self._last_key:
             self._last_key = key
             self._last_cover = await self._read_cover(props)
+        position, duration = 0.0, 0.0
+        try:
+            timeline = session.get_timeline_properties()
+            start = timeline.start_time.total_seconds()
+            duration = max(0.0, timeline.end_time.total_seconds() - start)
+            position = max(0.0, timeline.position.total_seconds() - start)
+        except Exception:
+            pass
         self.updated.emit(
             {
                 "title": props.title or "",
                 "artist": props.artist or "",
                 "playing": info.playback_status == PlaybackStatus.PLAYING,
                 "cover": self._last_cover,
+                "position": position,
+                "duration": duration,
             }
         )
 

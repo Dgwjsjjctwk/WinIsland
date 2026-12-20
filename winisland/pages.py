@@ -5,6 +5,8 @@ from pathlib import Path
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
+    QButtonGroup,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -13,11 +15,20 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .widgets import CoverArt, IconButton, ProgressBar, RingTimer
+
 DATA_DIR = Path.home() / ".winisland"
 
 
-def short(text: str, limit: int = 34) -> str:
+def short(text: str, limit: int = 30) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def fmt_time(seconds: float) -> str:
+    seconds = int(seconds)
+    minutes, sec = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{sec:02d}" if hours else f"{minutes}:{sec:02d}"
 
 
 class PlayerPage(QWidget):
@@ -25,74 +36,78 @@ class PlayerPage(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.cover = QLabel()
-        self.cover.setFixedSize(100, 100)
-        self.cover.setObjectName("cover")
-        self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover.setText("♪")
+        self.cover = CoverArt(124, 20)
 
         self.title = QLabel("Ничего не играет")
-        self.title.setObjectName("trackTitle")
-        self.artist = QLabel("")
-        self.artist.setObjectName("trackArtist")
+        self.title.setObjectName("title")
+        self.artist = QLabel("Запусти музыку в любом плеере")
+        self.artist.setObjectName("artist")
 
-        self.btn_prev = QPushButton("⏮")
-        self.btn_toggle = QPushButton("▶")
-        self.btn_next = QPushButton("⏭")
+        self.progress = ProgressBar()
+        self.pos_label = QLabel("0:00")
+        self.pos_label.setObjectName("timeSmall")
+        self.dur_label = QLabel("0:00")
+        self.dur_label.setObjectName("timeSmall")
+        times = QHBoxLayout()
+        times.setContentsMargins(0, 0, 0, 0)
+        times.addWidget(self.pos_label)
+        times.addStretch()
+        times.addWidget(self.dur_label)
+
+        self.btn_prev = IconButton("prev", 36, 20)
+        self.btn_toggle = IconButton("play", 46, 22, filled=True)
+        self.btn_next = IconButton("next", 36, 20)
         for button, name in (
             (self.btn_prev, "prev"),
             (self.btn_toggle, "toggle"),
             (self.btn_next, "next"),
         ):
-            button.setObjectName("round")
-            button.setFixedSize(40, 40)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _=False, n=name: self.command.emit(n))
-
         controls = QHBoxLayout()
-        controls.setSpacing(8)
+        controls.setSpacing(10)
+        controls.addStretch()
         controls.addWidget(self.btn_prev)
         controls.addWidget(self.btn_toggle)
         controls.addWidget(self.btn_next)
         controls.addStretch()
 
-        text = QVBoxLayout()
-        text.addStretch()
-        text.addWidget(self.title)
-        text.addWidget(self.artist)
-        text.addSpacing(8)
-        text.addLayout(controls)
-        text.addStretch()
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        column.addWidget(self.title)
+        column.addSpacing(2)
+        column.addWidget(self.artist)
+        column.addStretch()
+        column.addWidget(self.progress)
+        column.addSpacing(2)
+        column.addLayout(times)
+        column.addSpacing(4)
+        column.addLayout(controls)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(14)
+        root.setSpacing(18)
         root.addWidget(self.cover)
-        root.addLayout(text, 1)
+        root.addLayout(column, 1)
 
-    def update_state(self, state: dict | None) -> None:
+    def update_state(self, state: dict | None, pixmap: QPixmap | None) -> None:
         if not state or not state["title"]:
             self.title.setText("Ничего не играет")
-            self.artist.setText("")
-            self.btn_toggle.setText("▶")
-            self.cover.setPixmap(QPixmap())
-            self.cover.setText("♪")
+            self.artist.setText("Запусти музыку в любом плеере")
+            self.btn_toggle.set_icon("play")
+            self.cover.set_pixmap(None)
+            self.progress.set_value(0)
+            self.pos_label.setText("0:00")
+            self.dur_label.setText("0:00")
             return
         self.title.setText(short(state["title"]))
-        self.artist.setText(short(state["artist"]))
-        self.btn_toggle.setText("⏸" if state["playing"] else "▶")
-        pixmap = QPixmap()
-        if state["cover"] and pixmap.loadFromData(state["cover"]):
-            self.cover.setPixmap(
-                pixmap.scaled(
-                    self.cover.size(),
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-        else:
-            self.cover.setPixmap(QPixmap())
-            self.cover.setText("♪")
+        self.artist.setText(short(state["artist"]) or "Неизвестный исполнитель")
+        self.btn_toggle.set_icon("pause" if state["playing"] else "play")
+        self.cover.set_pixmap(pixmap)
+        duration = state.get("duration", 0.0)
+        position = state.get("position", 0.0)
+        self.progress.set_value(position / duration if duration else 0)
+        self.pos_label.setText(fmt_time(position))
+        self.dur_label.setText(fmt_time(duration) if duration else "")
 
 
 class TimerPage(QWidget):
@@ -109,48 +124,69 @@ class TimerPage(QWidget):
         self.tick.setInterval(1000)
         self.tick.timeout.connect(self._on_tick)
 
-        self.display = QLabel()
-        self.display.setObjectName("bigTime")
-        self.display.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ring = RingTimer(132)
+
+        # Пресеты
+        self.chips: list[QPushButton] = []
+        group = QButtonGroup(self)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, minutes in enumerate((5, 15, 25, 50)):
+            chip = QPushButton(f"{minutes} мин")
+            chip.setObjectName("chip")
+            chip.setCheckable(True)
+            chip.setChecked(minutes == 25)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _=False, m=minutes: self._set_preset(m))
+            group.addButton(chip)
+            grid.addWidget(chip, i // 2, i % 2)
+            self.chips.append(chip)
 
         self.btn_mode = QPushButton("Секундомер")
-        self.btn_start = QPushButton("Старт")
-        self.btn_reset = QPushButton("Сброс")
-        self.btn_start.setObjectName("accent")
+        self.btn_mode.setObjectName("ghost")
+        self.btn_mode.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mode.clicked.connect(self._toggle_mode)
+
+        self.btn_start = QPushButton("Старт")
+        self.btn_start.setObjectName("accent")
+        self.btn_start.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start.clicked.connect(self._toggle_run)
+        self.btn_reset = IconButton("reset", 36, 18)
         self.btn_reset.clicked.connect(self._reset)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addWidget(self.btn_start, 1)
+        actions.addWidget(self.btn_reset)
 
-        self.presets = []
-        presets_row = QHBoxLayout()
-        for minutes in (5, 15, 25, 50):
-            button = QPushButton(f"{minutes} мин")
-            button.clicked.connect(lambda _=False, m=minutes: self._set_preset(m))
-            presets_row.addWidget(button)
-            self.presets.append(button)
+        column = QVBoxLayout()
+        column.setSpacing(10)
+        column.addLayout(grid)
+        column.addStretch()
+        column.addLayout(actions)
+        column.addWidget(self.btn_mode)
 
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.btn_mode)
-        buttons.addStretch()
-        buttons.addWidget(self.btn_reset)
-        buttons.addWidget(self.btn_start)
-
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.addWidget(self.display, 1)
-        root.addLayout(presets_row)
-        root.addLayout(buttons)
+        root.setSpacing(22)
+        root.addStretch()
+        root.addWidget(self.ring)
+        root.addLayout(column)
+        root.addStretch()
         self._render()
 
     def _render(self) -> None:
-        minutes, seconds = divmod(self.seconds, 60)
+        if self.mode == "stopwatch":
+            fraction = (self.seconds % 60) / 60 if self.seconds else 0
+        else:
+            fraction = self.seconds / self.preset if self.preset else 0
+        minutes, sec = divmod(self.seconds, 60)
         hours, minutes = divmod(minutes, 60)
-        text = f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"
-        self.display.setText(text)
+        text = f"{hours}:{minutes:02d}:{sec:02d}" if hours else f"{minutes:02d}:{sec:02d}"
+        self.ring.set_state(text, fraction)
         self.btn_start.setText("Пауза" if self.running else "Старт")
         self.btn_mode.setText("Таймер" if self.mode == "stopwatch" else "Секундомер")
-        for button in self.presets:
-            button.setVisible(self.mode == "timer")
+        for chip in self.chips:
+            chip.setEnabled(self.mode == "timer")
 
     def _on_tick(self) -> None:
         if self.mode == "stopwatch":
