@@ -17,7 +17,8 @@
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python -m winisland
+python -m winisland            # с автоскрытием в играх
+python -m winisland --no-autohide  # без автоскрытия
 ```
 
 ## Сборка в .exe

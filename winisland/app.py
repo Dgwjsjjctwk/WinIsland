@@ -32,7 +32,7 @@ PAGE_COMPACT, PAGE_EXPANDED, PAGE_BLANK = 0, 1, 2
 
 
 class Island(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, autohide: bool = True) -> None:
         super().__init__()
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -44,6 +44,7 @@ class Island(QWidget):
 
         self.expanded = False
         self.hidden_by_fullscreen = False
+        self.fullscreen_hits = 0
 
         self._build_ui()
         self.setGeometry(self._target_rect(COLLAPSED))
@@ -65,7 +66,8 @@ class Island(QWidget):
 
         self.fullscreen_timer = QTimer(self)
         self.fullscreen_timer.timeout.connect(self._check_fullscreen)
-        self.fullscreen_timer.start(2000)
+        if autohide:
+            self.fullscreen_timer.start(1000)
 
         self.media = media.MediaWorker()
         self.media.updated.connect(self._on_media)
@@ -204,13 +206,17 @@ class Island(QWidget):
         self.expand()
 
     def _check_fullscreen(self) -> None:
-        fullscreen = is_fullscreen_app_running()
-        if fullscreen and self.isVisible():
-            self.hidden_by_fullscreen = True
-            self.hide()
-        elif not fullscreen and self.hidden_by_fullscreen:
-            self.hidden_by_fullscreen = False
-            self.show()
+        # Прячем только после двух проверок подряд, чтобы не мигать на коротких сменах фокуса
+        if is_fullscreen_app_running():
+            self.fullscreen_hits += 1
+            if self.fullscreen_hits >= 2 and self.isVisible():
+                self.hidden_by_fullscreen = True
+                self.hide()
+        else:
+            self.fullscreen_hits = 0
+            if self.hidden_by_fullscreen:
+                self.hidden_by_fullscreen = False
+                self.show()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.media.stop()
@@ -222,7 +228,7 @@ def main() -> None:
     app.setApplicationName("WinIsland")
     app.setQuitOnLastWindowClosed(False)
 
-    island = Island()
+    island = Island(autohide="--no-autohide" not in sys.argv)
     island.show()
 
     tray = QSystemTrayIcon(app.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon), app)
