@@ -28,6 +28,8 @@ from .winapi import is_fullscreen_app_running
 COLLAPSED = (230, 38)
 EXPANDED = (460, 220)
 TOP_MARGIN = 8
+HOVER_EXPAND_MS = 120  # задержка перед раскрытием при наведении
+HOVER_COLLAPSE_MS = 400  # задержка перед сворачиванием после ухода мыши
 PAGE_COMPACT, PAGE_EXPANDED, PAGE_BLANK = 0, 1, 2
 
 
@@ -56,8 +58,13 @@ class Island(QWidget):
 
         self.leave_timer = QTimer(self)
         self.leave_timer.setSingleShot(True)
-        self.leave_timer.setInterval(1500)
+        self.leave_timer.setInterval(HOVER_COLLAPSE_MS)
         self.leave_timer.timeout.connect(self._collapse_if_idle)
+
+        self.hover_timer = QTimer(self)
+        self.hover_timer.setSingleShot(True)
+        self.hover_timer.setInterval(HOVER_EXPAND_MS)
+        self.hover_timer.timeout.connect(self.expand)
 
         self.clock_timer = QTimer(self)
         self.clock_timer.timeout.connect(self._update_clock)
@@ -182,8 +189,11 @@ class Island(QWidget):
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.leave_timer.stop()
+        if not self.expanded:
+            self.hover_timer.start()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
+        self.hover_timer.stop()
         if self.expanded:
             self.leave_timer.start()
 
